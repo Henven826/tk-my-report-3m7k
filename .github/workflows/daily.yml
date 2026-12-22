@@ -3,6 +3,12 @@ on:
   schedule:
     - cron: '0 10 * * *'
   workflow_dispatch:
+    inputs:
+      edit:
+        description: '授权码修改请求（定时同步请留空）'
+        type: string
+        required: false
+        default: ''
 concurrency:
   group: tk-daily
   cancel-in-progress: false
@@ -31,6 +37,8 @@ jobs:
           FEISHU_REFRESH_TOKEN: ${{ secrets.FEISHU_REFRESH_TOKEN }}
           CONNECTION: ${{ secrets.CONNECTION }}
           TK_CODE_IMPORT: ${{ secrets.TK_CODE_IMPORT }}
+          TK_EDIT: ${{ inputs.edit }}
+          TK_EDIT_KEY: ${{ secrets.TK_EDIT_KEY }}
           STATE_KEY: ${{ secrets.STATE_KEY }}
       - uses: actions/upload-pages-artifact@v4
         with:
