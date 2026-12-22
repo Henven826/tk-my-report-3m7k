@@ -1,6 +1,27 @@
 import fs from 'node:fs'
 import {seal,unseal} from './box.mjs'
 import {feishu,mergeRows,overview} from './desk.mjs'
+import {privateDecrypt,createDecipheriv,createHash} from 'node:crypto'
+export function editCode(state,input,privateKey){
+ const packet=Buffer.from(input,'base64')
+ if(packet.length>16000||packet.length<413)throw Error('Invalid change')
+ const key=privateDecrypt({key:Buffer.from(privateKey,'base64'),type:'pkcs8',format:'der',oaepHash:'sha256'},packet.subarray(0,384))
+ const cipher=createDecipheriv('aes-256-gcm',key,packet.subarray(384,396))
+ cipher.setAuthTag(packet.subarray(-16))
+ const {id,prev,values,issued}=JSON.parse(Buffer.concat([cipher.update(packet.subarray(396,-16)),cipher.final()]))
+ const d=JSON.parse(state.pack.records.rakan1real),r=d[6].find(x=>x[0]===id)
+ if(!r||!Array.isArray(values)||values.length!==5||!values.every(x=>typeof x==='string'&&x===x.trim()&&x.length<=2000)||!Number.isFinite(issued)||Math.abs(Date.now()-issued)>86400000)throw Error('Invalid or expired change')
+ if(createHash('sha256').update(JSON.stringify(r)).digest('hex')!==prev){
+ if(JSON.stringify(r.slice(2,7))===JSON.stringify(values))return
+ console.error('::error::另一台设备已保存修改。请刷新工作台，重新编辑。');throw Error('Conflict')
+ }
+ const [product,url,code,until,note]=values
+ if(!/^#[A-Za-z0-9+/_=-]{40,}$/.test(code)||url&&(!/^https?:\/\/[^\s]+$/i.test(url)||!URL.canParse(url))||until&&(!/^\d{4}-\d{2}-\d{2}$/.test(until)||new Date(until).toISOString().slice(0,10)!==until))throw Error('Invalid fields')
+ if(d[6].some(x=>x!==r&&(x[4]===code||url&&x[3]===url))||d[4].some(x=>x[7]===code||url&&x[2]===url&&x[7]))throw Error('Duplicate')
+ r.splice(2,5,product,url,code,until,note)
+ state.pack.records.rakan1real=JSON.stringify(d)
+}
+
 export function mergeCodes(d,entries){
  const norm=x=>String(x).trim().replace(/^@/,'').toLowerCase()
  const seen=new Set([...d[6].map(a=>a[4]),...d[4].map(a=>a[7])].filter(Boolean).map(v=>v.trim()))
@@ -32,6 +53,7 @@ export async function publish(env,read,write){
  pack.records.rakan1real=JSON.stringify(d)
  const html=await (await overview({DATA:{get:async()=>({pack,synced:Date.now()})}})).text()
  if(!html.includes('寄样与物流')||[env.FEISHU_APP_SECRET,env.FEISHU_REFRESH_TOKEN,state.oauth?.access,state.oauth?.refresh,env.STATE_KEY].some(t=>t&&html.includes(t)))throw Error('Output validation failed')
+ state.synced=Date.now()
  await write(state)
  return html
 }
@@ -54,12 +76,17 @@ async function main(){
  sha=(await result.json()).content.sha
  }
  let html
- if(!env.CONNECTION&&!env.FEISHU_REFRESH_TOKEN){
+ if(env.TK_EDIT){
+ const state=await read()
+ editCode(state,env.TK_EDIT,env.TK_EDIT_KEY)
+ html=await (await overview({DATA:{get:async()=>({pack:state.pack,synced:state.synced})}})).text()
+ await write(state)
+ }else if(!env.CONNECTION&&!env.FEISHU_REFRESH_TOKEN){
    const {pack}=await read()
    html=(await (await overview({DATA:{get:async()=>({pack})}})).text()).replace('每日 18:00 计划同步 · 上次成功 等待首次同步','历史周报 · 飞书待连接').replace('云端累计记录','归档数据').replaceAll('>0</strong>','>—</strong>')
  }else html=await publish(env,read,write)
  fs.mkdirSync('public',{recursive:true});fs.writeFileSync('public/index.html',html)
 }
-if(process.env.GITHUB_ACTIONS==='true')main().catch(()=>{console.error('Sync failed. Check Feishu authorization, table fields and storage branch. Prior site retained.');process.exitCode=1})
+if(process.env.GITHUB_ACTIONS==='true')main().catch(()=>{console.error('Report update failed. Check the request, sync settings or storage branch.');process.exitCode=1})
 
 
