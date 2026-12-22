@@ -8,18 +8,55 @@ export function editCode(state,input,privateKey){
  const key=privateDecrypt({key:Buffer.from(privateKey,'base64'),type:'pkcs8',format:'der',oaepHash:'sha256'},packet.subarray(0,384))
  const cipher=createDecipheriv('aes-256-gcm',key,packet.subarray(384,396))
  cipher.setAuthTag(packet.subarray(-16))
- const {id,prev,values,issued}=JSON.parse(Buffer.concat([cipher.update(packet.subarray(396,-16)),cipher.final()]))
- const d=JSON.parse(state.pack.records.rakan1real),r=d[6].find(x=>x[0]===id)
- if(!r||!Array.isArray(values)||values.length!==5||!values.every(x=>typeof x==='string'&&x===x.trim()&&x.length<=2000)||!Number.isFinite(issued)||Math.abs(Date.now()-issued)>86400000)throw Error('Invalid or expired change')
- if(createHash('sha256').update(JSON.stringify(r)).digest('hex')!==prev){
- if(JSON.stringify(r.slice(2,7))===JSON.stringify(values))return
- console.error('::error::另一台设备已保存修改。请刷新工作台，重新编辑。');throw Error('Conflict')
- }
+ return applyChange(state,JSON.parse(Buffer.concat([cipher.update(packet.subarray(396,-16)),cipher.final()])))
+}
+const fingerprint=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex')
+export function applyChange(state,packet){
+ const {id,prev,values,issued,kind='edit',sampleId}=packet
+ const d=JSON.parse(state.pack.records.rakan1real)
+ if(!Number.isFinite(issued)||Math.abs(Date.now()-issued)>86400000)throw Error('Expired')
+ const sample=d[3].find(x=>x[0]===sampleId&&!String(x[7]).includes('【暂停催更】'))
+ if(kind==='task'){
+ if(!sample||!['checked','script','chased'].includes(values))throw Error('Invalid task')
+ if(prev!==fingerprint(sample))throw Error('Conflict')
+ const flags=sample[11]??={}
+ flags[values]=new Date(Date.now()+28800000).toISOString().slice(0,10)
+ }else{
+ const adding=kind==='add'
+ if(adding&&(!sample||!/^AC-[0-9a-f-]{36}$/.test(id)))throw Error('Invalid target')
+ const r=adding?[id,sample[1],'','','','','',sample[9],sampleId]:d[6].find(x=>x[0]===id)
+ if(!r||!Array.isArray(values)||values.length!==5||!values.every(x=>typeof x==='string'&&x===x.trim()&&x.length<=2000))throw Error('Invalid fields')
+ if(adding?d[6].some(x=>x[0]===id)||fingerprint(sample)!==prev:fingerprint(r)!==prev)throw Error('Conflict')
  const [product,url,code,until,note]=values
  if(!/^#[A-Za-z0-9+/_=-]{40,}$/.test(code)||url&&(!/^https?:\/\/[^\s]+$/i.test(url)||!URL.canParse(url))||until&&(!/^\d{4}-\d{2}-\d{2}$/.test(until)||new Date(until).toISOString().slice(0,10)!==until))throw Error('Invalid fields')
  if(d[6].some(x=>x!==r&&(x[4]===code||url&&x[3]===url))||d[4].some(x=>x[7]===code||url&&x[2]===url&&x[7]))throw Error('Duplicate')
  r.splice(2,5,product,url,code,until,note)
+ if(adding)d[6].push(r)
+ }
  state.pack.records.rakan1real=JSON.stringify(d)
+}
+async function issueChange(env,read,write,headers){
+ const event=JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH,'utf8'))
+ const issue=event.issue
+ if(event.action!=='opened'||issue.user.id!==368238611||event.sender.id!==368238611||env.GITHUB_REPOSITORY!=='Henven826/tk-my-report-3m7k'||!/^TK-SAVE [0-9a-f]{24}$/.test(issue.title))throw Error('Unauthorized')
+ const input=issue.body.trim()
+ if(input.length>22000||!/^TK1:[A-Za-z0-9+/]+=*$/.test(input))throw Error('Format')
+ const ticket=fingerprint(input).slice(0,24)
+ if(issue.title!=='TK-SAVE '+ticket)throw Error('Wrong ticket')
+ const state=await read()
+ const receipts=state.receipts??={}
+ if(!Object.hasOwn(receipts,ticket)){
+ let result='saved'
+ try{editCode(state,input.slice(4),env.TK_EDIT_KEY)}
+ catch(e){result=e.message==='Conflict'?'conflict':e.message==='Duplicate'?'duplicate':'invalid'}
+ receipts[ticket]=result
+ state.receipts=Object.fromEntries(Object.entries(receipts).slice(-60))
+ await write(state)
+ }
+ const status=receipts[ticket]
+ const url='https://api.github.com/repos/'+env.GITHUB_REPOSITORY+'/issues/'+issue.number
+ await fetch(url,{method:'PATCH',redirect:'error',headers,body:JSON.stringify({state:'closed',title:'TK-SAVE '+ticket+' · '+status,body:'请求已处理。请返回工作台查看同步状态。'})}).catch(()=>{})
+ return state
 }
 
 export function mergeCodes(d,entries){
@@ -60,14 +97,14 @@ export async function publish(env,read,write){
 async function main(){
  const env=process.env,endpoint='https://api.github.com/repos/'+env.GITHUB_REPOSITORY+'/contents/data.enc'
  const headers={Authorization:'Bearer '+env.GITHUB_TOKEN,Accept:'application/vnd.github+json'}
- let sha
+ let sha,latest
  async function read(){
  const r=await fetch(endpoint+'?ref=storage',{headers,redirect:'error'})
  if(!r.ok)throw Error('Read state')
  const obj=await r.json();sha=obj.sha
  let raw=obj.content?Buffer.from(obj.content,'base64').toString():null
  if(!raw){const rawRes=await fetch(endpoint+'?ref='+encodeURIComponent('storage'),{headers:{...headers,Accept:'application/vnd.github.raw+json'},redirect:'error'});if(!rawRes.ok)throw Error('Read large state');raw=await rawRes.text()}
- return unseal(raw,env.STATE_KEY)
+ return latest=unseal(raw,env.STATE_KEY)
  }
  async function write(state){
  const content=Buffer.from(seal(state,env.STATE_KEY)).toString('base64')
@@ -76,7 +113,10 @@ async function main(){
  sha=(await result.json()).content.sha
  }
  let html
- if(env.TK_EDIT){
+ if(env.GITHUB_EVENT_NAME==='issues'){
+ const state=await issueChange(env,read,write,headers)
+ html=await (await overview({DATA:{get:async()=>({pack:state.pack,synced:state.synced})}})).text()
+ }else if(env.TK_EDIT){
  const state=await read()
  editCode(state,env.TK_EDIT,env.TK_EDIT_KEY)
  html=await (await overview({DATA:{get:async()=>({pack:state.pack,synced:state.synced})}})).text()
@@ -86,6 +126,7 @@ async function main(){
    html=(await (await overview({DATA:{get:async()=>({pack})}})).text()).replace('每日 18:00 计划同步 · 上次成功 等待首次同步','历史周报 · 飞书待连接').replace('云端累计记录','归档数据').replaceAll('>0</strong>','>—</strong>')
  }else html=await publish(env,read,write)
  fs.mkdirSync('public',{recursive:true});fs.writeFileSync('public/index.html',html)
+ fs.writeFileSync('public/version.json',JSON.stringify({revision:process.env.GITHUB_RUN_ID+'-'+process.env.GITHUB_RUN_ATTEMPT,receipts:latest?.receipts||{}}))
 }
 if(process.env.GITHUB_ACTIONS==='true')main().catch(()=>{console.error('Report update failed. Check the request, sync settings or storage branch.');process.exitCode=1})
 
