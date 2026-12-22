@@ -17,6 +17,18 @@ async function feishu(env,db){
  const skuText=v=>Array.isArray(v)?v.map(skuText).join(" ").trim():v&&typeof v==="object"?skuText(v.text||v.value||v.name||""):String(v??"").trim()
  const isTracking=k=>/^(?:(?:快递|物流|运单|运输|包裹|货运|配送|发货|追踪|跟踪|面单|快递运|物流运|物流跟踪|样品物流|样品快递)(?:单)?(?:号|号码|编号|编码|码|信息|详情)|单号|tracking(?:id|number|no|code)|awb(?:number|no)?|运单号)(?:[（(].*?[）)])?$/i.test(k.replace(/[\s._-]/g,''))
 
+ const summary=new Map()
+ function scan(k,v){
+ let txt=skuText(v)
+ const date=/\b(?:20\d\d[-./年])?\d{1,2}[-./月]\d{1,2}(?:[-./]20\d\d)?(?:日|\b)/.test(txt)
+ const code=/#[-\w+/=]{40,}/.test(txt)
+ if(!date&&!code&&!/授权|日期|到期|时间|期限|有效期|spark|code|date|expiry/i.test(k))return
+ let key=k.length<=24&&!/[:@#\r\n]|\d{5}/.test(k)&&/授权|日期|时间|备注|到期|期限|有效期|spark|code|date|expiry|视频|链接|跟进|状态/i.test(k)?k:'other'
+ let a=summary.get(key)||[0,0,0,0]
+ a[0]++;if(date)a[1]++;if(code)a[2]++;if(code&&date)a[3]++
+ summary.set(key,a)
+ }
+
  let rows=[],cursor='',seen=new Set()
  do{
  let params=new URLSearchParams({page_size:'500',view_id:view})
@@ -27,7 +39,7 @@ async function feishu(env,db){
  for(let item of data.items){
  const fields=Object.fromEntries(Object.entries(item.fields).filter(([k])=>/^(店铺归属|达人ID|联系方式|开发进度|填写时间|快递单号|样品订单号|视频链接[1-6]|SKU.*产品.*|商品名称|产品名称|寄样产品|SKU)$/.test(k)))
  for(const [k,v] of Object.entries(item.fields)){
- if(isTracking(k)&&!/(信息|详情)/.test(k)&&skuText(v)&&!skuText(fields['快递单号']))fields['快递单号']=skuText(v)
+ scan(k,v);if(isTracking(k)&&!/(信息|详情)/.test(k)&&skuText(v)&&!skuText(fields['快递单号']))fields['快递单号']=skuText(v)
  }
  rows.push({record_id:item.record_id,fields})
  }
@@ -57,6 +69,19 @@ async function feishu(env,db){
  }while(token)
  console.log('Tracking counts',JSON.stringify({total,found,matched}))
 
+ if(env.GITHUB_ACTIONS){
+ const root='https://open.feishu.cn/open-apis/bitable/v1/apps/'+base+'/tables'
+ const get=async p=>(await fetch(root+p,{headers:{Authorization:'Bearer '+tok.access},redirect:'error'})).json()
+ try{
+ const tables=await get('?page_size=100')
+ for(let t of (tables.data?.items||[]).slice(0,10)){
+ const meta=await get('/'+t.table_id+'/fields?page_size=100')
+ const names=(meta.data?.items||[]).filter(x=>/授权|日期|时间|到期|期限|有效期|spark|code|date|expiry|广告码|视频码/i.test(x.field_name)||[5,1001,1002].includes(x.type)).map(x=>[x.field_name.replace(/[^a-zA-Z一-龥0-9 ]/g,'').replace(/\d{5,}/g,'').slice(0,25),x.type])
+ console.log('DateColumns',t.table_id===table?'main':'other',JSON.stringify(names))
+ }
+ console.log('DateStats',JSON.stringify([...summary]))
+ }catch{}
+ }
  return send({rows})
 }
 
@@ -147,5 +172,6 @@ updateContacts(x,rows);return x}
 const ccKey=s=>String(s||'').trim().replace(/^@/,'').toLowerCase(),contactId=s=>'@'+ccKey(s),fkey=contactId,day=()=>new Date(Date.now()+28800000).toISOString().slice(0,10),age=t=>(Date.parse(day())-Date.parse(t))/86400000,videoKey=u=>String(u).match(/video\/(\d+)/)?.[1]||u
 
 export {overview,mergeRows,feishu}
+
 
 
