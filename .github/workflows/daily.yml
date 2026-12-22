@@ -30,6 +30,7 @@ jobs:
           FEISHU_TABLE_URL: ${{ secrets.FEISHU_TABLE_URL }}
           FEISHU_REFRESH_TOKEN: ${{ secrets.FEISHU_REFRESH_TOKEN }}
           CONNECTION: ${{ secrets.CONNECTION }}
+          TK_CODE_IMPORT: ${{ secrets.TK_CODE_IMPORT }}
           STATE_KEY: ${{ secrets.STATE_KEY }}
       - uses: actions/upload-pages-artifact@v4
         with:
