@@ -17,6 +17,18 @@ async function feishu(env,db){
  const skuText=v=>Array.isArray(v)?v.map(skuText).join(" ").trim():v&&typeof v==="object"?skuText(v.text||v.value||v.name||""):String(v??"").trim()
  const isTracking=k=>/^(?:(?:快递|物流|运单|运输|包裹|货运|配送|发货|追踪|跟踪|面单|快递运|物流运|物流跟踪|样品物流|样品快递)(?:单)?(?:号|号码|编号|编码|码|信息|详情)|单号|tracking(?:id|number|no|code)|awb(?:number|no)?|运单号)(?:[（(].*?[）)])?$/i.test(k.replace(/[\s._-]/g,''))
 
+ const stats=new Map()
+ function countShop(k,v){
+ const s=skuText(v).normalize('NFKC')
+ const key=/店|账号|归属|渠道|品牌|shop|store|产品|SKU/i.test(k)&&!/[\r\n:@\d]/.test(k)?k:'field-'+[...stats.keys()].indexOf(k)
+ let a=stats.get(k)||{key,n:0,a:0,b:0,exact:0}
+ if(s)a.n++
+ if(/一店|1店|店铺?一|店铺?1|[一1]号店|shop\s*1|store\s*1/i.test(s))a.a++
+ if(/二店|2店|店铺?二|店铺?2|[二2]号店|shop\s*2|store\s*2/i.test(s))a.b++
+ if(/^(一店|二店|1店|2店)$/.test(s))a.exact++
+ stats.set(k,a)
+ }
+
  let rows=[],cursor='',seen=new Set()
  do{
  let params=new URLSearchParams({page_size:'500',view_id:view})
@@ -27,7 +39,7 @@ async function feishu(env,db){
  for(let item of data.items){
  const fields=Object.fromEntries(Object.entries(item.fields).filter(([k])=>/^(达人ID|联系方式|开发进度|填写时间|快递单号|样品订单号|视频链接[1-6]|SKU.*产品.*|商品名称|产品名称|寄样产品|SKU)$/.test(k)))
  for(const [k,v] of Object.entries(item.fields)){
- if(isTracking(k)&&!/(信息|详情)/.test(k)&&skuText(v)&&!skuText(fields['快递单号']))fields['快递单号']=skuText(v)
+ countShop(k,v);if(isTracking(k)&&!/(信息|详情)/.test(k)&&skuText(v)&&!skuText(fields['快递单号']))fields['快递单号']=skuText(v)
  }
  rows.push({record_id:item.record_id,fields})
  }
@@ -57,6 +69,7 @@ async function feishu(env,db){
  }while(token)
  console.log('Tracking counts',JSON.stringify({total,found,matched}))
 
+ console.log('ShopStats',JSON.stringify([...stats.values()].map((v,i)=>({...v,i})).filter(v=>v.a||v.b||!v.key.startsWith('field-'))))
  return send({rows})
 }
 
@@ -174,5 +187,6 @@ updateContacts(x,rows);return x}
 const ccKey=s=>String(s||'').trim().replace(/^@/,'').toLowerCase(),contactId=s=>'@'+ccKey(s),fkey=contactId,day=()=>new Date(Date.now()+28800000).toISOString().slice(0,10),age=t=>(Date.parse(day())-Date.parse(t))/86400000,videoKey=u=>String(u).match(/video\/(\d+)/)?.[1]||u
 
 export {overview,mergeRows,feishu}
+
 
 
