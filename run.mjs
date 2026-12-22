@@ -1,6 +1,19 @@
 import fs from 'node:fs'
 import {seal,unseal} from './box.mjs'
 import {feishu,mergeRows,overview} from './desk.mjs'
+export function mergeCodes(d,entries){
+ const norm=x=>String(x).trim().replace(/^@/,'').toLowerCase()
+ const seen=new Set([...d[6].map(a=>a[4]),...d[4].map(a=>a[7])].filter(Boolean).map(v=>v.trim()))
+ for(const r of entries){
+ if(!Array.isArray(r)||r.length!==7||!r[1]||!/^#[^\s]{40,}$/.test(r[4]))throw Error('Invalid authorization row')
+ if(seen.has(r[4].trim()))continue
+ let samples=d[3].filter(s=>norm(s[1])===norm(r[1])&&(!r[2]||s[2]===r[2])&&!String(s[7]).includes('【暂停催更】'))
+ let stores=new Set(samples.map(s=>s[9]))
+ if(stores.size!==1||!['一店','二店'].includes(samples[0][9])||d[6].some(c=>c[0]===r[0]))throw Error('Ambiguous authorization row')
+ d[6].push([...r,samples[0][9],samples.length===1?samples[0][0]:''])
+ seen.add(r[4].trim())
+ }
+}
 export async function publish(env,read,write){
  const state=await read()
  if(state.connection!==env.CONNECTION){state.connection=env.CONNECTION;delete state.oauth}
@@ -15,6 +28,7 @@ export async function publish(env,read,write){
  if(!rows.some(r=>r.fields['达人ID']&&r.fields['开发进度']))throw Error('Invalid view')
  const d=mergeRows(rows,data,JSON.parse(pack.records['rakanV2.real.parents']||'{}'))
  if(!d[3].some(s=>s[0].startsWith('FSR-')&&!s[7].includes('【暂停催更】')))throw Error('No valid shipments')
+ if(env.TK_CODE_IMPORT)mergeCodes(d,JSON.parse(env.TK_CODE_IMPORT))
  pack.records.rakan1real=JSON.stringify(d)
  const html=await (await overview({DATA:{get:async()=>({pack,synced:Date.now()})}})).text()
  if(!html.includes('寄样与物流')||[env.FEISHU_APP_SECRET,env.FEISHU_REFRESH_TOKEN,state.oauth?.access,state.oauth?.refresh,env.STATE_KEY].some(t=>t&&html.includes(t)))throw Error('Output validation failed')
