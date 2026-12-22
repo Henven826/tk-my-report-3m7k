@@ -25,11 +25,6 @@ async function feishu(env,db){
  let {code,data}=await result.json()
  if(code!==0||!Array.isArray(data?.items))return send({error:'飞书读取未完成，请检查只读权限。'},502)
  for(let item of data.items){
- const authText=skuText(item.fields['授权码'])
- if(authText){
- const shape=authText.replace(/#[A-Za-z0-9_+\/=-]{40,}/g,'¤').replace(/[A-Za-z0-9]/g,'x').replace(/[^x¤\s年日月号到期有效截止授权开始天日期时年月日.，。～~（）()\-\/:：]/g,'?').slice(0,180)
- console.log('StructureOnly',JSON.stringify(shape),authText.match(/#[A-Za-z0-9_+\/=-]{40,}/g)?.map(t=>t.length))
- }
  const fields=Object.fromEntries(Object.entries(item.fields).filter(([k])=>/^(店铺归属|达人ID|联系方式|开发进度|填写时间|快递单号|样品订单号|视频链接[1-6]|SKU.*产品.*|商品名称|产品名称|寄样产品|SKU)$/.test(k)))
  for(const [k,v] of Object.entries(item.fields)){
  if(isTracking(k)&&!/(信息|详情)/.test(k)&&skuText(v)&&!skuText(fields['快递单号']))fields['快递单号']=skuText(v)
@@ -152,6 +147,5 @@ updateContacts(x,rows);return x}
 const ccKey=s=>String(s||'').trim().replace(/^@/,'').toLowerCase(),contactId=s=>'@'+ccKey(s),fkey=contactId,day=()=>new Date(Date.now()+28800000).toISOString().slice(0,10),age=t=>(Date.parse(day())-Date.parse(t))/86400000,videoKey=u=>String(u).match(/video\/(\d+)/)?.[1]||u
 
 export {overview,mergeRows,feishu}
-
 
 
