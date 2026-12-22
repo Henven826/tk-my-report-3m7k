@@ -16,6 +16,35 @@ async function feishu(env,db){
  }
  const skuText=v=>Array.isArray(v)?v.map(skuText).join(" ").trim():v&&typeof v==="object"?skuText(v.text||v.value||v.name||""):String(v??"").trim()
  const isTracking=k=>/^(?:(?:快递|物流|运单|运输|包裹|货运|配送|发货|追踪|跟踪|面单|快递运|物流运|物流跟踪|样品物流|样品快递)(?:单)?(?:号|号码|编号|编码|码|信息|详情)|单号|tracking(?:id|number|no|code)|awb(?:number|no)?|运单号)(?:[（(].*?[）)])?$/i.test(k.replace(/[\s._-]/g,''))
+ const report=new Map()
+ const count=(k,v)=>{
+ const text=skuText(v)
+ if(!text)return
+ let r=report.get(k)||[0,0,0]
+ r[0]++
+ if(/^(?:SPXMY|MY[0-9]|J[T&]|NJV|NINJA|DHL|LEXMY|E[A-Z]\d{9}MY|FLASH|YTO)/i.test(text))r[1]++
+ if(/^[A-Z0-9-]{9,25}$/i.test(text)&&/\d{5}/.test(text))r[2]++
+ report.set(k,r)
+ }
+ async function audit(){
+ const root='https://open.feishu.cn/open-apis/bitable/v1/apps/'+base+'/tables'
+ const get=async p=>(await fetch(root+p,{headers:{Authorization:'Bearer '+tok.access},redirect:'error'})).json()
+ const tables=await get('?page_size=100')
+ const list=tables.data?.items||[{table_id:table}]
+ console.log('Table count',list.length)
+ for(let t of [list.find(r=>r.table_id===table)||{table_id:table},...list.filter(r=>r.table_id!==table).slice(0,10)]){
+ const schema=await get('/'+t.table_id+'/fields?page_size=100')
+ const columns=schema.data?.items||[]
+ const labels=columns.map(({field_name:k,type},i)=>{
+ let name=/快递|单号|运单|物流|包裹|货运|邮寄|面单|配送|寄件|订单|tracking|awb|courier|parcel|shipment|寄样|快递|发货|签收|运输|追踪|跟踪|邮政|j&t|spx|编号|物流|样品|条码|快遞|單號/i.test(k)&&!/[\r\n:@]|\d{5}/.test(k)?k.slice(0,32):'#'+i
+ let stats=report.get(k)
+ if(t.table_id!==table&&name.startsWith('#'))return null
+ return [name,type,...(t.table_id===table?(stats||[0]):[])]
+ }).filter(Boolean)
+ console.log('TrackingSchema',t.table_id===table?'main':'other',schema.code,JSON.stringify(labels))
+ }
+ }
+
  const columns=new Set()
  let rows=[],cursor='',seen=new Set()
  do{
@@ -26,7 +55,7 @@ async function feishu(env,db){
  if(code!==0||!Array.isArray(data?.items))return send({error:'飞书读取未完成，请检查只读权限。'},502)
  for(let item of data.items){
  const fields=Object.fromEntries(Object.entries(item.fields).filter(([k])=>/^(达人ID|联系方式|开发进度|填写时间|快递单号|样品订单号|视频链接[1-6]|SKU.*产品.*|商品名称|产品名称|寄样产品|SKU)$/.test(k)))
- for(const [k,v] of Object.entries(item.fields)){
+ for(const [k,v] of Object.entries(item.fields)){count(k,v);
  if(/物流|快递|单号|运单|tracking|awb|配送|寄件|面单|包裹|发货/i.test(k)&&k.length<35&&!/\d{5,}/.test(k))columns.add(k)
  if(isTracking(k)&&!/(信息|详情)/.test(k)&&skuText(v)&&!skuText(fields['快递单号']))fields['快递单号']=skuText(v)
  }
@@ -36,6 +65,7 @@ async function feishu(env,db){
  if(data.has_more&&(!cursor||seen.has(cursor)))throw Error()
  seen.add(cursor)
  }while(cursor)
+ if(env.GITHUB_ACTIONS)await audit().catch(()=>console.log('Schema check failed'))
  console.log('Shipment field names',JSON.stringify([...columns].filter(k=>!/[\r\n:]/.test(k))))
  return send({rows})
 }
@@ -154,4 +184,5 @@ updateContacts(x,rows);return x}
 const ccKey=s=>String(s||'').trim().replace(/^@/,'').toLowerCase(),contactId=s=>'@'+ccKey(s),fkey=contactId,day=()=>new Date(Date.now()+28800000).toISOString().slice(0,10),age=t=>(Date.parse(day())-Date.parse(t))/86400000,videoKey=u=>String(u).match(/video\/(\d+)/)?.[1]||u
 
 export {overview,mergeRows,feishu}
+
 
