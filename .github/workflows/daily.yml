@@ -1,5 +1,7 @@
 name: TK daily report
 on:
+  issues:
+    types: [opened]
   schedule:
     - cron: '0 10 * * *'
   workflow_dispatch:
@@ -11,15 +13,16 @@ on:
         default: ''
 concurrency:
   group: tk-daily
-  cancel-in-progress: false
+  queue: max
 permissions: {}
 jobs:
   report:
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'issues' || (github.event.issue.user.id == 368238611 && github.event.sender.id == 368238611 && startsWith(github.event.issue.title, 'TK-SAVE ')))
     timeout-minutes: 12
     permissions:
       contents: write
+      issues: write
     steps:
       - uses: actions/checkout@v6
         with:
