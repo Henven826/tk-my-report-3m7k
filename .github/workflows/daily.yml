@@ -1,8 +1,5 @@
 name: TK daily report
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/daily.yml']
   issues:
     types: [opened]
   schedule:
