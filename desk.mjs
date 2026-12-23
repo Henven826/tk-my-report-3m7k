@@ -12,7 +12,6 @@ function hierarchy(item){
  }
  return {parents:[...parents],children:[...children]}
 }
-import {createHash} from 'node:crypto'
 const safeHeaders={'cache-control':'private, no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer','cross-origin-resource-policy':'same-origin'}
 function send(data,status=200){return Response.json(data,{status,headers:safeHeaders})}
 async function feishu(env,db){
@@ -114,16 +113,6 @@ function assignRows(rows){
  for(const p of [...r.parents||[],...h.parents])edge(id,p)
  for(const c of [...r.children||[],...h.children])edge(c,id)
  }
- const one=o=>orders.get(o)?.length===1?orders.get(o)[0]:null
- const hash=o=>createHash('sha256').update(o).digest('hex')
- const verified=new Map()
- for(const o of orders.keys())verified.set(hash(o),one(o))
- const root=verified.get('29269a2563777603fbc1c93a6c0bdac6115f7b85b6954ab5c7df3077d0f5fd83')
- const checks=['f540996e1e5e7f92a0b6aeb2cb10404e958e922828508288ee6b4710fff04c2b','bc933d8f36a86fc18b881879cec9cc5e09ebdc51c847e40f834d53949b3798bb']
- if(root&&names.has(root))for(const h of checks){
- const id=verified.get(h)
- if(id&&!names.has(id)&&!edges.has(id))edge(id,root)
- }
  const resolve=id=>{
  const seen=new Set()
  while(id&&!seen.has(id)){
@@ -149,7 +138,7 @@ function assignRows(rows){
  count++;if(edges.has(id))linked++
  return {...item,inherited:true,fields:{...f,'达人ID':who}}
  })
- console.log('Hierarchy totals',JSON.stringify({edges:edges.size,linked,count,unknown,verified:checks.filter(h=>verified.get(h)&&root&&resolve(verified.get(h))===names.get(root)).length}))
+ console.log('Hierarchy totals',JSON.stringify({edges:edges.size,linked,count,unknown}))
  return [result,count]
 }
 function readContacts(raw){
