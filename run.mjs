@@ -17,7 +17,7 @@ export function applyChange(state,packet){
  if(!Number.isFinite(issued)||Math.abs(Date.now()-issued)>86400000)throw Error('Expired')
  const sample=d[3].find(x=>x[0]===sampleId&&!String(x[7]).includes('【暂停催更】'))
  if(kind==='task'){
- if(!sample||!['checked','script','chased'].includes(values))throw Error('Invalid task')
+ if(!sample||!['checked','registered','received','script','chased','published'].includes(values))throw Error('Invalid task')
  if(prev!==fingerprint(sample))throw Error('Conflict')
  const flags=sample[11]??={}
  flags[values]=new Date(Date.now()+28800000).toISOString().slice(0,10)
