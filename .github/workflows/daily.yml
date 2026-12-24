@@ -1,8 +1,5 @@
 name: TK daily report
 on:
-  push:
-    branches: [main]
-    paths: [desk.mjs]
   issues:
     types: [opened]
   schedule:
