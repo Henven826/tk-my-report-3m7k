@@ -32,9 +32,17 @@ export function applyChange(state,packet){
  if(!sample||!Array.isArray(values)||values.length!==2)throw Error('Invalid asset')
  if(prev!==fingerprint(sample))throw Error('Conflict')
  const [url,remove]=values
- if(typeof url!=='string'||url.length>1000||url.trim()!==url||!adKey(url)||(!/^\d{15,21}$/.test(url)&&!/^https?:\/\//i.test(url))||typeof remove!=='boolean')throw Error('Invalid URL')
+ const stored=(sample[11]?.adVideos||[]).includes(url)||String(sample[7]).match(/https?:\/\/[^\s【】]+/gi)?.includes(url)||d[4].some(v=>v[1]===sampleId&&v[2]===url)
+ if(url===''){
+ if(typeof remove!=='boolean')throw Error('Invalid flag')
+ const flags=sample[11]??={}
+ if(remove)delete flags.adPending
+ else flags.adPending=new Date(Date.now()+28800000).toISOString().slice(0,10)
+ }else{
+ if(typeof url!=='string'||!stored&&url.length>1000||url.trim()!==url||!stored&&!adKey(url)||(!/^\d{15,21}$/.test(url)&&!/^https?:\/\//i.test(url))||typeof remove!=='boolean')throw Error('Invalid URL')
  const flags=sample[11]??={},list=flags.adVideos||[]
- flags.adVideos=remove?list.filter(v=>adKey(v)!==adKey(url)):[...new Set([...list,url])]
+ flags.adVideos=remove?list.filter(v=>v!==url&&(!adKey(url)||adKey(v)!==adKey(url))):[...new Set([...list,url])]
+ }
  }else if(kind==='task'){
  if(!sample||!['checked','registered','received','script','chased','published'].includes(values))throw Error('Invalid task')
  if(prev!==fingerprint(sample))throw Error('Conflict')
