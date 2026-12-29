@@ -1,3 +1,15 @@
+function adKey(u){
+ const t=String(u||'').trim()
+ if(/^\d{15,21}$/.test(t))return t
+ try{
+ const a=new URL(t)
+ if(!/(^|\.)tiktok\.com$/i.test(a.hostname))return ''
+ const id=a.pathname.match(/\/(?:video|v)\/(\d{15,21})(?:[/.]|$)/)?.[1]||a.searchParams.get('item_id')
+ if(/^\d{15,21}$/.test(id))return id
+ if(/^\/(?:t\/)?[a-zA-Z0-9_-]{5,}\/?$/.test(a.pathname)&&(/^(vm|vt)\./.test(a.hostname)||a.pathname.startsWith('/t/')))return a.hostname+a.pathname.replace(/\/$/,'')
+ }catch{}
+ return ''
+}
 import fs from 'node:fs'
 import {seal,unseal} from './box.mjs'
 import {feishu,mergeRows,overview} from './desk.mjs'
@@ -16,7 +28,14 @@ export function applyChange(state,packet){
  const d=JSON.parse(state.pack.records.rakan1real)
  if(!Number.isFinite(issued)||Math.abs(Date.now()-issued)>86400000)throw Error('Expired')
  const sample=d[3].find(x=>x[0]===sampleId&&!String(x[7]).includes('【暂停催更】'))
- if(kind==='task'){
+ if(kind==='asset'){
+ if(!sample||!Array.isArray(values)||values.length!==2)throw Error('Invalid asset')
+ if(prev!==fingerprint(sample))throw Error('Conflict')
+ const [url,remove]=values
+ if(typeof url!=='string'||url.length>1000||url.trim()!==url||!adKey(url)||(!/^\d{15,21}$/.test(url)&&!/^https?:\/\//i.test(url))||typeof remove!=='boolean')throw Error('Invalid URL')
+ const flags=sample[11]??={},list=flags.adVideos||[]
+ flags.adVideos=remove?list.filter(v=>adKey(v)!==adKey(url)):[...new Set([...list,url])]
+ }else if(kind==='task'){
  if(!sample||!['checked','registered','received','script','chased','published'].includes(values))throw Error('Invalid task')
  if(prev!==fingerprint(sample))throw Error('Conflict')
  const flags=sample[11]??={}
