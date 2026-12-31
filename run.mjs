@@ -23,10 +23,49 @@ export function editCode(state,input,privateKey){
  return applyChange(state,JSON.parse(Buffer.concat([cipher.update(packet.subarray(396,-16)),cipher.final()])))
 }
 const fingerprint=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex')
+import {gunzipSync} from 'node:zlib'
+function scanChange(state,p){
+ const log=state.pack.audit||[],now=Date.now()
+ if(p.prev!==fingerprint(log))throw Error('Conflict')
+ const check=b=>{if(!b)throw Error('Invalid audit')}
+ const str=(x,n)=>typeof x==='string'&&x.length<=n
+ if(p.kind==='review'){
+ const {key,reason,stage,note,delay}=p
+ check(str(key,600)&&str(reason,40)&&str(stage,40)&&str(note,500)&&[0,1].includes(delay))
+ const [shop,sku]=JSON.parse(key)
+ check(log.some(e=>e.shop===shop&&e.sku===sku))
+ state.pack.audit=log.concat({key,reason,stage,note,delay,now})
+ return
+ }
+ const {part,total,token,body}=p
+ check(str(token,40)&&/^[0-9a-f-]{36}$/.test(token)&&Number.isInteger(total)&&total>0&&total<=100&&Number.isInteger(part)&&part>=0&&part<total&&str(body,14000)&&/^[\w+/=]+$/.test(body))
+ const queue=state.scanQueue??={}
+ for(const k of Object.keys(queue))if(now-queue[k].now>86400000)delete queue[k]
+ const q=queue[token]||{now,parts:[],prev:p.prev}
+ check(q.prev===p.prev&&q.parts.length===part)
+ if(part+1<total){q.parts.push(body);queue[token]=q;return}
+ const batch=JSON.parse(gunzipSync(Buffer.from(q.parts.join('')+body,'base64'),{maxOutputLength:12000000}).toString())
+ check(Array.isArray(batch)&&batch.length>0&&batch.length<=100)
+ const seen=new Set(),next=log.slice()
+ for(const {shop,sku,rows} of batch){
+ const k=shop+sku
+ check(['一店','二店'].includes(shop)&&str(sku,150)&&sku.trim()&&!seen.has(k)&&Array.isArray(rows)&&rows.length)
+ seen.add(k)
+ const ids=new Set()
+ for(const r of rows){
+ check(Array.isArray(r)&&r.length===3&&str(r[0],21)&&/^\d{15,21}$/.test(r[0])&&!ids.has(r[0])&&str(r[1],180)&&str(r[2],80))
+ ids.add(r[0])
+ }
+ next.push({shop,sku,rows,now})
+ }
+ delete queue[token];state.pack.audit=next
+}
+
 export function applyChange(state,packet){
  const {id,prev,values,issued,kind='edit',sampleId}=packet
  const d=JSON.parse(state.pack.records.rakan1real)
  if(!Number.isFinite(issued)||Math.abs(Date.now()-issued)>86400000)throw Error('Expired')
+ if(kind==="scan"||kind==="review")return scanChange(state,packet)
  const sample=d[3].find(x=>x[0]===sampleId&&!String(x[7]).includes('【暂停催更】'))
  if(kind==='memo'){
  if(!sample||typeof packet.memo!=='string')throw Error('Invalid memo')
