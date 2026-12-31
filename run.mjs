@@ -28,7 +28,10 @@ export function applyChange(state,packet){
  const d=JSON.parse(state.pack.records.rakan1real)
  if(!Number.isFinite(issued)||Math.abs(Date.now()-issued)>86400000)throw Error('Expired')
  const sample=d[3].find(x=>x[0]===sampleId&&!String(x[7]).includes('【暂停催更】'))
- if(kind==='asset'){
+ if(kind==='memo'){
+ if(!sample||typeof packet.memo!=='string')throw Error('Invalid memo')
+ if(prev!==fingerprint(sample))throw Error('Conflict')
+ }else if(kind==='asset'){
  if(!sample||!Array.isArray(values)||values.length!==2)throw Error('Invalid asset')
  if(prev!==fingerprint(sample))throw Error('Conflict')
  const [url,remove]=values
@@ -59,6 +62,12 @@ export function applyChange(state,packet){
  if(d[6].some(x=>x!==r&&(x[4]===code||url&&x[3]===url))||d[4].some(x=>x[7]===code||url&&x[2]===url&&x[7]))throw Error('Duplicate')
  r.splice(2,5,product,url,code,until,note)
  if(adding)d[6].push(r)
+ }
+ if(packet.memo!==undefined){
+ if(!sample||!['task','add','asset','memo'].includes(kind)||typeof packet.memo!=='string'||packet.memo.length>300)throw Error('Invalid memo')
+ const flags=sample[11]??={}
+ if(packet.memo.trim())flags.memo=packet.memo.trim()
+ else delete flags.memo
  }
  state.pack.records.rakan1real=JSON.stringify(d)
 }
